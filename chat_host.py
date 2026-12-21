@@ -5,10 +5,15 @@ HOST = "0.0.0.0"
 PORT = 5555
 
 # Whitelisted admin usernames (stored in lowercase for case-insensitive matching)
-ADMINS = {"kleenex", "peekle”, “annnnhilator”, “Mark Twain”}
+ADMINS = {"kleenex", "peekle"}
 
 # Maps conn -> display_name
 clients = {}
+# Maps conn -> ip_address
+client_ips = {}
+# Maps ip_address -> last_known_username
+banned_ips = {}
+
 lock = threading.Lock()
 
 
@@ -21,6 +26,7 @@ def broadcast(message, sender_conn=None):
                     client.sendall(encoded)
                 except:
                     clients.pop(client, None)
+                    client_ips.pop(client, None)
 
 
 def send_private(conn, message):
@@ -40,6 +46,7 @@ def find_client_by_name(target_name):
 
 
 def handle_client(conn, addr):
+    client_ip = addr[0]
     print(f"[NEW CONNECTION] {addr} connected.")
     username = None
 
@@ -56,11 +63,17 @@ def handle_client(conn, addr):
                 continue
 
             with lock:
+                # Double-check ban status before registering
+                if client_ip in banned_ips:
+                    send_private(conn, "BANNED")
+                    return
+
                 taken_names = {name.lower() for name in clients.values()}
                 if requested_name.lower() in taken_names:
                     is_taken = True
                 else:
                     clients[conn] = requested_name
+                    client_ips[conn] = client_ip
                     username = requested_name
                     is_taken = False
 
@@ -83,8 +96,10 @@ def handle_client(conn, addr):
             if not text:
                 continue
 
+            lower_text = text.lower()
+
             # /kick command (admins only)
-            if text.lower().startswith("/kick "):
+            if lower_text.startswith("/kick "):
                 if username.lower() not in ADMINS:
                     send_private(conn, "[Server] You do not have permission to use /kick.")
                     continue
@@ -103,8 +118,79 @@ def handle_client(conn, addr):
                 else:
                     send_private(conn, f"[Server] User '{target_name}' not found.")
 
+            # /ban command (admins only)
+            elif lower_text.startswith("/ban "):
+                if username.lower() not in ADMINS:
+                    send_private(conn, "[Server] You do not have permission to use /ban.")
+                    continue
+
+                target_name = text[5:].strip()
+                if not target_name:
+                    send_private(conn, "[Server] Usage: /ban username")
+                    continue
+
+                target_conn, actual_target_name = find_client_by_name(target_name)
+                if not target_conn:
+                    send_private(conn, f"[Server] User '{target_name}' not found.")
+                elif target_conn == conn:
+                    send_private(conn, "[Server] You cannot ban yourself.")
+                else:
+                    with lock:
+                        target_ip = client_ips.get(target_conn)
+                        if target_ip:
+                            banned_ips[target_ip] = actual_target_name
+
+                    send_private(target_conn, f"[Server] You were banned by {username}.")
+                    target_conn.close()
+                    broadcast(f"[Server] {actual_target_name} was banned by {username}.")
+                    print(f"[BANNED] {actual_target_name} ({target_ip}) was banned by {username}.")
+
+            # /unban command (admins only) - accepts username or IP address
+            elif lower_text.startswith("/unban "):
+                if username.lower() not in ADMINS:
+                    send_private(conn, "[Server] You do not have permission to use /unban.")
+                    continue
+
+                target = text[7:].strip()
+                if not target:
+                    send_private(conn, "[Server] Usage: /unban username_or_ip")
+                    continue
+
+                unbanned_ip = None
+                unbanned_name = None
+
+                with lock:
+                    if target in banned_ips:
+                        unbanned_ip = target
+                        unbanned_name = banned_ips.pop(target)
+                    else:
+                        for ip, name in list(banned_ips.items()):
+                            if name.lower() == target.lower():
+                                unbanned_ip = ip
+                                unbanned_name = banned_ips.pop(ip)
+                                break
+
+                if unbanned_ip:
+                    send_private(conn, f"[Server] Unbanned {unbanned_name} ({unbanned_ip}).")
+                    print(f"[UNBANNED] {unbanned_name} ({unbanned_ip}) was unbanned by {username}.")
+                else:
+                    send_private(conn, f"[Server] No ban found for '{target}'.")
+
+            # /banlist command (admins only)
+            elif lower_text == "/banlist":
+                if username.lower() not in ADMINS:
+                    send_private(conn, "[Server] You do not have permission to use /banlist.")
+                    continue
+
+                with lock:
+                    if not banned_ips:
+                        send_private(conn, "[Server] No users are currently banned.")
+                    else:
+                        entries = [f"{name} ({ip})" for ip, name in banned_ips.items()]
+                        send_private(conn, "[Server] Banned users: " + ", ".join(entries))
+
             # /msg command (private message)
-            elif text.lower().startswith("/msg "):
+            elif lower_text.startswith("/msg "):
                 parts = text.split(" ", 2)
                 if len(parts) < 3 or not parts[2].strip():
                     send_private(conn, "[Server] Usage: /msg username message")
@@ -131,6 +217,7 @@ def handle_client(conn, addr):
     finally:
         with lock:
             removed_name = clients.pop(conn, None)
+            client_ips.pop(conn, None)
         try:
             conn.close()
         except:
@@ -150,5 +237,13 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
 
     while True:
         conn, addr = server.accept()
+        with lock:
+            is_banned = addr[0] in banned_ips
+
+        if is_banned:
+            print(f"[BLOCKED] Banned IP {addr[0]} tried to connect.")
+            conn.close()
+            continue
+
         thread = threading.Thread(target=handle_client, args=(conn, addr), daemon=True)
         thread.start()
