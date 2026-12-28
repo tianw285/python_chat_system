@@ -1,4 +1,5 @@
 import json
+import re
 import socket
 import threading
 import tkinter as tk
@@ -6,6 +7,472 @@ from tkinter import scrolledtext, simpledialog, messagebox
 
 SERVER_IP = "192.168.1.50"  # Replace with Host computer's local IP
 PORT = 5556
+
+# Thonny / Tk 8.5-8.6 safe emoji system (zero external packages or image files)
+EMOJI_PATTERN = re.compile(r":([a-zA-Z0-9_+-]+):")
+
+EMOJI_PALETTE = {
+    "Y": "#FFD43B",
+    "y": "#E6A800",
+    "O": "#FF8C00",
+    "R": "#E53935",
+    "r": "#B71C1C",
+    "K": "#222222",
+    "W": "#FFFFFF",
+    "G": "#43A047",
+    "g": "#2E7D32",
+    "B": "#29B6F6",
+    "b": "#1565C0",
+    "P": "#FF80AB",
+    "S": "#E0E0E0",
+    "D": "#757575",
+    "T": "#FFCC80",
+    "t": "#D49540",
+}
+
+EMOJI_SPRITES = {
+    "smile": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYKYYYYYYYYKYYy",
+        "yYYYKKYYYYKKYYYy",
+        ".yYYYYKKKKYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "grin": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYKKKKKKKKKKYYy",
+        "yYYKWWWWWWWWKYYy",
+        "yYYYKWWWWWWKYYYy",
+        ".yYYYKKKKKKYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "laugh": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYKYYYYYYKYYy.",
+        "yYYYYKYYYYKYYYYy",
+        "yYYKYYKYYKYYKYYy",
+        "BByYYYYYYYYYYyBB",
+        "BByKKKKKKKKKKyBB",
+        ".ByKWWWWWWWWKyB.",
+        ".yYYKWWWWWWKYYy.",
+        ".yYYYKKKKKKYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "wink": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "yYYYKKYYYYYYYYYy",
+        "yYYYKKYYYKKKKYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYKYYYYYYYYKYYy",
+        "yYYYKKYYYYKKYYYy",
+        ".yYYYYKKKKYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "cool": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        "yKKKKKKKKKKKKKKy",
+        "yKKKWKKKKKKWKKKy",
+        "yKKKKKKYYKKKKKKy",
+        "yYKKKKYYYYKKKKYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYYYYYYYYYYKYYy",
+        "yYYYYYYYYYYKYYYy",
+        ".yYYYYYKKKKYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "cry": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYBBYYYYBBYYYy",
+        "yYYYBBYYYYBBYYYy",
+        "yYYYYYKKKKYYYYYy",
+        "yYYYYKYYYYKYYYYy",
+        ".yYYKYYYYYYKYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "angry": [
+        ".....rrrrrr.....",
+        "...rrRRRRRRrr...",
+        "..rRRRRRRRRRRr..",
+        ".rRRRRRRRRRRRRr.",
+        ".rRRKKRRRRKKRRr.",
+        "rRRRRKKRRKKRRRRr",
+        "rRRRKKRRRRKKRRRr",
+        "rRRRRRRRRRRRRRRr",
+        "rRRRRRRRRRRRRRRr",
+        "rRRRRRKKKKRRRRRr",
+        "rRRRRKRRRRKRRRRr",
+        ".rRRKRRRRRRKRRr.",
+        ".rRRRRRRRRRRRRr.",
+        "..rRRRRRRRRRRr..",
+        "...rrRRRRRRrr...",
+        ".....rrrrrr.....",
+    ],
+    "surprised": [
+        ".....yyyyyy.....",
+        "...yyYYYYYYyy...",
+        "..yYYYYYYYYYYy..",
+        ".yYYYYYYYYYYYYy.",
+        ".yYYKKYYYYKKYYy.",
+        "yYYYKKYYYYKKYYYy",
+        "yYYYYYYYYYYYYYYy",
+        "yYYYYYYKKYYYYYYy",
+        "yYYYYYKRRKYYYYYy",
+        "yYYYYYKRRKYYYYYy",
+        "yYYYYYKRRKYYYYYy",
+        ".yYYYYYKKYYYYYy.",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yyYYYYYYyy...",
+        ".....yyyyyy.....",
+    ],
+    "heart": [
+        "................",
+        "..rrrr....rrrr..",
+        ".rRRRRr..rRRRRr.",
+        "rRRWWRRrrRRRRRRr",
+        "rRRWRRRRRRRRRRRr",
+        "rRRRRRRRRRRRRRRr",
+        "rRRRRRRRRRRRRRRr",
+        ".rRRRRRRRRRRRRr.",
+        "..rRRRRRRRRRRr..",
+        "...rRRRRRRRRr...",
+        "....rRRRRRRr....",
+        ".....rRRRRr.....",
+        "......rRRr......",
+        ".......rr.......",
+        "................",
+        "................",
+    ],
+    "fire": [
+        ".......R........",
+        "......RRR.......",
+        "......RROR......",
+        ".....RRROR......",
+        "....RRROOOR.....",
+        "...RRROOOORR....",
+        "..RRROOYYOORR...",
+        "..RROOYYYYORR...",
+        ".RROOYYYYYYORR..",
+        ".RROOYYYYYYORR..",
+        ".RROYYYYYYYYOR..",
+        "..ROOYYYYYYOOR..",
+        "..RROOYYYYOORR..",
+        "...RRROOOORRR...",
+        "....RRRRRRRR....",
+        "......RRRR......",
+    ],
+    "thumbsup": [
+        ".......tt.......",
+        "......tTTt......",
+        "......tTTt......",
+        "......tTTt......",
+        ".....tTTTt......",
+        "....tTTTTttt....",
+        ".bbbtTTTTTTTt...",
+        ".bBBtTTTTTTTt...",
+        ".bBBtTTTTTTt....",
+        ".bBBtTTTTTTTt...",
+        ".bBBtTTTTTTt....",
+        ".bBBtTTTTTTTt...",
+        ".bBBtTTTTTTt....",
+        ".bbbtTTTTTt.....",
+        ".....ttttt......",
+        "................",
+    ],
+    "thumbsdown": [
+        "................",
+        ".....ttttt......",
+        ".bbbtTTTTTt.....",
+        ".bBBtTTTTTTt....",
+        ".bBBtTTTTTTTt...",
+        ".bBBtTTTTTTt....",
+        ".bBBtTTTTTTTt...",
+        ".bBBtTTTTTTt....",
+        ".bBBtTTTTTTTt...",
+        ".bbbtTTTTTTTt...",
+        "....tTTTTttt....",
+        ".....tTTTt......",
+        "......tTTt......",
+        "......tTTt......",
+        "......tTTt......",
+        ".......tt.......",
+    ],
+    "star": [
+        ".......yy.......",
+        "......yYYy......",
+        "......yYYy......",
+        ".....yYYYYy.....",
+        "yyyyyYYYYYYyyyyy",
+        ".yYYYYYYYYYYYYy.",
+        "..yYYYYYYYYYYy..",
+        "...yYYYYYYYYy...",
+        "....yYYYYYYy....",
+        "...yYYYYYYYYy...",
+        "...yYYYYYYYYy...",
+        "..yYYYYyyYYYYy..",
+        "..yYYYy..yYYYy..",
+        ".yYYyy....yyYYy.",
+        ".yyy........yyy.",
+        "................",
+    ],
+    "skull": [
+        "....DDDDDDDD....",
+        "..DDWWWWWWWWDD..",
+        ".DWWWWWWWWWWWWD.",
+        ".DWWWWWWWWWWWWD.",
+        "DWWWWWWWWWWWWWWD",
+        "DWWKKKWWWWKKKWWD",
+        "DWWKKKWWWWKKKWWD",
+        "DWWKKKWWWWKKKWWD",
+        "DWWWWWWKKWWWWWWD",
+        ".DWWWWWWWWWWWWD.",
+        "..DWWWWWWWWWWDD.",
+        "...DWWKWWKWWD...",
+        "...DWWKWWKWWD...",
+        "...DSSSSSSSSD...",
+        "....DDDDDDDD....",
+        "................",
+    ],
+    "check": [
+        "..gggggggggggg..",
+        ".gGGGGGGGGGGGGg.",
+        "gGGGGGGGGGGGGGGg",
+        "gGGGGGGGGGGGWGGg",
+        "gGGGGGGGGGGWWGGg",
+        "gGGGGGGGGGWWGGGg",
+        "gGGWGGGGGWWGGGGg",
+        "gGGWWGGGWWGGGGGg",
+        "gGGGWWGWWGGGGGGg",
+        "gGGGGWWWGGGGGGGg",
+        "gGGGGGWWGGGGGGGg",
+        "gGGGGGGGGGGGGGGg",
+        "gGGGGGGGGGGGGGGg",
+        "gGGGGGGGGGGGGGGg",
+        ".gGGGGGGGGGGGGg.",
+        "..gggggggggggg..",
+    ],
+    "x": [
+        "................",
+        ".rr..........rr.",
+        ".rRr........rRr.",
+        "..rRr......rRr..",
+        "...rRr....rRr...",
+        "....rRr..rRr....",
+        ".....rRrrRr.....",
+        "......rRRr......",
+        "......rRRr......",
+        ".....rRrrRr.....",
+        "....rRr..rRr....",
+        "...rRr....rRr...",
+        "..rRr......rRr..",
+        ".rRr........rRr.",
+        ".rr..........rr.",
+        "................",
+    ],
+    "100": [
+        "................",
+        "................",
+        ".RR..RRR...RRR..",
+        "RRR.R...R.R...R.",
+        "..R.R...R.R...R.",
+        "..R.R...R.R...R.",
+        "..R.R...R.R...R.",
+        "..R.R...R.R...R.",
+        ".RRR.RRR...RRR..",
+        "................",
+        ".RRRRRRRRRRRRRR.",
+        "................",
+        "..RRRRRRRRRRRR..",
+        "................",
+        "................",
+        "................",
+    ],
+    "party": [
+        "........P...B...",
+        ".....G....Y.....",
+        "..........R..G..",
+        "....B..P........",
+        ".....O....Y..B..",
+        "....OYY....R....",
+        "...OYYOY........",
+        "...OYOOYY.......",
+        "..OYYOOYOY......",
+        "..OYOOYYO.......",
+        ".OYYOOYY........",
+        ".OYOOYY.........",
+        "OYYOOY..........",
+        "OYOOY...........",
+        "OOY.............",
+        "O...............",
+    ],
+}
+
+TEXT_EMOJIS = {
+    "sun": "\u2600",
+    "cloud": "\u2601",
+    "snow": "\u2744",
+    "lightning": "\u26a1",
+    "sparkle": "\u2728",
+    "coffee": "\u2615",
+    "music": "\u266b",
+    "peace": "\u270c",
+    "warn": "\u26a0",
+    "soccer": "\u26bd",
+    "crown": "\u265b",
+    "plane": "\u2708",
+}
+
+EMOJI_ALIASES = {
+    "happy": "smile",
+    "joy": "laugh",
+    "lol": "laugh",
+    "sad": "cry",
+    "sob": "cry",
+    "mad": "angry",
+    "wow": "surprised",
+    "shock": "surprised",
+    "love": "heart",
+    "lit": "fire",
+    "+1": "thumbsup",
+    "like": "thumbsup",
+    "-1": "thumbsdown",
+    "dislike": "thumbsdown",
+    "dead": "skull",
+    "yes": "check",
+    "ok": "check",
+    "no": "x",
+    "cross": "x",
+    "gg": "party",
+    "zap": "lightning",
+}
+
+UNICODE_TO_SHORTCODE = {
+    "\U0001f600": ":smile:",
+    "\U0001f642": ":smile:",
+    "\U0001f604": ":grin:",
+    "\U0001f601": ":grin:",
+    "\U0001f602": ":laugh:",
+    "\U0001f923": ":laugh:",
+    "\U0001f609": ":wink:",
+    "\U0001f60e": ":cool:",
+    "\U0001f622": ":cry:",
+    "\U0001f62d": ":cry:",
+    "\U0001f621": ":angry:",
+    "\U0001f620": ":angry:",
+    "\U0001f62e": ":surprised:",
+    "\U0001f632": ":surprised:",
+    "\u2764\ufe0f": ":heart:",
+    "\u2764": ":heart:",
+    "\U0001f525": ":fire:",
+    "\U0001f44d": ":thumbsup:",
+    "\U0001f44e": ":thumbsdown:",
+    "\u2b50": ":star:",
+    "\U0001f480": ":skull:",
+    "\u2705": ":check:",
+    "\u274c": ":x:",
+    "\U0001f4af": ":100:",
+    "\U0001f389": ":party:",
+}
+
+
+def build_emoji_images(master):
+    images = {}
+    for name, rows in EMOJI_SPRITES.items():
+        img = tk.PhotoImage(master=master, width=16, height=16)
+        for y, row in enumerate(rows):
+            x = 0
+            while x < len(row):
+                ch = row[x]
+                if ch == ".":
+                    x += 1
+                    continue
+                x_end = x + 1
+                while x_end < len(row) and row[x_end] == ch:
+                    x_end += 1
+                img.put(EMOJI_PALETTE[ch], to=(x, y, x_end, y + 1))
+                x = x_end
+        images[name] = img
+    return images
+
+
+def sanitize_for_tk(text):
+    return "".join(ch if ord(ch) <= 0xFFFF else "?" for ch in text)
+
+
+def insert_with_emojis(text_widget, message, emoji_images):
+    for raw_emoji, shortcode in UNICODE_TO_SHORTCODE.items():
+        if raw_emoji in message:
+            message = message.replace(raw_emoji, shortcode)
+
+    pos = 0
+    for match in EMOJI_PATTERN.finditer(message):
+        start, end = match.span()
+        if start > pos:
+            text_widget.insert(tk.END, sanitize_for_tk(message[pos:start]))
+
+        raw_code = match.group(1).lower()
+        code = EMOJI_ALIASES.get(raw_code, raw_code)
+        if code in emoji_images:
+            text_widget.image_create(tk.END, image=emoji_images[code])
+        elif code in TEXT_EMOJIS:
+            text_widget.insert(tk.END, TEXT_EMOJIS[code])
+        else:
+            text_widget.insert(tk.END, sanitize_for_tk(match.group(0)))
+        pos = end
+
+    if pos < len(message):
+        text_widget.insert(tk.END, sanitize_for_tk(message[pos:]))
+    text_widget.insert(tk.END, "\n")
 
 CARD_BG = {
     "Red": "#d93838",
@@ -51,6 +518,8 @@ class UnoClientUI:
             self.root.destroy()
             return
 
+        self.emoji_images = build_emoji_images(self.root)
+        self.emoji_picker = None
         self.build_ui()
         self.root.title(f"UNO Online - {self.username}")
         self.root.deiconify()
@@ -220,12 +689,69 @@ class UnoClientUI:
         self.msg_entry.bind("<Return>", self.send_chat)
 
         tk.Button(input_row, text="Send", command=self.send_chat).pack(side=tk.RIGHT)
+        tk.Button(
+            input_row, text="\u263a", width=2, font=("Arial", 10), command=self.open_emoji_picker
+        ).pack(side=tk.RIGHT, padx=(0, 3))
+
+    def insert_emoji_code(self, code):
+        self.msg_entry.insert(tk.INSERT, f":{code}: ")
+        self.msg_entry.focus()
+
+    def open_emoji_picker(self):
+        if self.emoji_picker and self.emoji_picker.winfo_exists():
+            self.emoji_picker.lift()
+            return
+
+        popup = tk.Toplevel(self.root)
+        popup.title("Emojis")
+        popup.resizable(False, False)
+        popup.transient(self.root)
+        self.emoji_picker = popup
+
+        hint_label = tk.Label(popup, text="Click an emoji to insert :shortcode:", font=("Arial", 9))
+        hint_label.pack(pady=(6, 4))
+
+        grid_frame = tk.Frame(popup)
+        grid_frame.pack(padx=8, pady=(0, 8))
+
+        all_codes = list(EMOJI_SPRITES.keys()) + list(TEXT_EMOJIS.keys())
+        cols = 6
+        for i, code in enumerate(all_codes):
+            r, c = divmod(i, cols)
+            if code in self.emoji_images:
+                btn = tk.Button(
+                    grid_frame,
+                    image=self.emoji_images[code],
+                    width=26,
+                    height=26,
+                    command=lambda ec=code: self.insert_emoji_code(ec),
+                )
+            else:
+                btn = tk.Button(
+                    grid_frame,
+                    text=TEXT_EMOJIS[code],
+                    width=3,
+                    font=("Arial", 11),
+                    command=lambda ec=code: self.insert_emoji_code(ec),
+                )
+            btn.bind("<Enter>", lambda _e, ec=code: hint_label.config(text=f":{ec}:"))
+            btn.grid(row=r, column=c, padx=2, pady=2)
+
+    def show_emoji_help(self):
+        sprite_list = "  ".join(f":{k}: ({k})" for k in EMOJI_SPRITES)
+        text_list = "  ".join(f":{k}: ({k})" for k in TEXT_EMOJIS)
+        self.append_chat("[Emojis] Type :name: in any message:")
+        self.append_chat(sprite_list)
+        self.append_chat(text_list)
 
     def append_chat(self, text):
-        self.chat_area.config(state=tk.NORMAL)
-        self.chat_area.insert(tk.END, text + "\n")
-        self.chat_area.see(tk.END)
-        self.chat_area.config(state=tk.DISABLED)
+        try:
+            self.chat_area.config(state=tk.NORMAL)
+            insert_with_emojis(self.chat_area, text, self.emoji_images)
+            self.chat_area.see(tk.END)
+            self.chat_area.config(state=tk.DISABLED)
+        except tk.TclError:
+            pass
 
     def send_chat(self, event=None):
         text = self.msg_entry.get().strip()
@@ -234,6 +760,9 @@ class UnoClientUI:
         self.msg_entry.delete(0, tk.END)
         if text.lower() == "/quit":
             self.on_close()
+            return
+        if text.lower() == "/emojis":
+            self.show_emoji_help()
             return
         self.send_json({"type": "chat", "text": text})
 
