@@ -1,12 +1,15 @@
+import hmac
 import json
 import random
 import socket
 import threading
 
 HOST = "0.0.0.0"
-PORT = 5555
+PORT = 5556
 
 ADMINS = {"kleenex", "peekle"}
+# Password required to log in with an admin username
+ADMIN_PASSWORD = "adminpassword"
 COLORS = ["Red", "Blue", "Green", "Yellow"]
 
 clients = {}  # conn -> username
@@ -223,13 +226,16 @@ def handle_client(conn, addr):
             chunk = conn.recv(4096)
             if not chunk:
                 break
-            buffer += chunk.decode("utf-8")
+            buffer += chunk.decode("utf-8", errors="replace")
 
             while "\n" in buffer:
                 line, buffer = buffer.split("\n", 1)
                 if not line.strip():
                     continue
-                msg = json.loads(line)
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
                 mtype = msg.get("type")
 
                 # 1. Login handshake
@@ -243,12 +249,23 @@ def handle_client(conn, addr):
                             taken = {n.lower() for n in clients.values()}
                             if req_name.lower() in taken:
                                 send_json(conn, {"type": "login_res", "status": "TAKEN"})
-                            else:
-                                clients[conn] = req_name
-                                username = req_name
-                                send_json(conn, {"type": "login_res", "status": "OK"})
-                                broadcast_chat(f"[Server] {username} joined the lobby.")
-                                broadcast_state()
+                                continue
+
+                            if req_name.lower() in ADMINS:
+                                password = msg.get("password")
+                                if password is None:
+                                    send_json(conn, {"type": "login_res", "status": "AUTH_REQUIRED"})
+                                    continue
+                                if not hmac.compare_digest(str(password), ADMIN_PASSWORD):
+                                    print(f"[AUTH FAILED] {addr} entered wrong password for admin '{req_name}'.")
+                                    send_json(conn, {"type": "login_res", "status": "AUTH_FAILED"})
+                                    continue
+
+                            clients[conn] = req_name
+                            username = req_name
+                            send_json(conn, {"type": "login_res", "status": "OK"})
+                            broadcast_chat(f"[Server] {username} joined the lobby.")
+                            broadcast_state()
                     continue
 
                 # 2. Actions after login
@@ -309,12 +326,13 @@ def handle_client(conn, addr):
         print(f"[DISCONNECTED] {addr}")
 
 
-with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind((HOST, PORT))
-    server.listen()
-    print(f"UNO server running on port {PORT}...")
+if __name__ == "__main__":
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind((HOST, PORT))
+        server.listen()
+        print(f"UNO server running on port {PORT}...")
 
-    while True:
-        conn, addr = server.accept()
-        threading.Thread(target=handle_client, args=(conn, addr), daemon=True).start()
+        while True:
+            conn, addr = server.accept()
+            threading.Thread(target=handle_client, args=(conn, addr), daemon=True).start()

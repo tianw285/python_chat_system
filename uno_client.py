@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import scrolledtext, simpledialog, messagebox
 
 SERVER_IP = "192.168.1.50"  # Replace with Host computer's local IP
-PORT = 5555
+PORT = 5556
 
 CARD_BG = {
     "Red": "#d93838",
@@ -37,8 +37,11 @@ class UnoClientUI:
         self.root.withdraw()
 
         try:
+            self.client.settimeout(5)
             self.client.connect((SERVER_IP, PORT))
+            self.client.settimeout(None)
         except Exception as e:
+            self.client.close()
             messagebox.showerror("Connection Error", f"Could not connect:\n{e}")
             self.root.destroy()
             return
@@ -60,15 +63,18 @@ class UnoClientUI:
         try:
             data = (json.dumps(payload) + "\n").encode("utf-8")
             self.client.sendall(data)
+            return True
         except Exception:
-            self.append_chat("[System] Connection lost.")
+            if hasattr(self, "chat_area"):
+                self.append_chat("[System] Connection lost.")
+            return False
 
     def recv_one_json(self):
         while "\n" not in self.buffer:
             chunk = self.client.recv(4096)
             if not chunk:
                 return None
-            self.buffer += chunk.decode("utf-8")
+            self.buffer += chunk.decode("utf-8", errors="replace")
         line, self.buffer = self.buffer.split("\n", 1)
         return json.loads(line)
 
@@ -83,8 +89,14 @@ class UnoClientUI:
                 prompt = "Invalid name (no spaces/blanks). Try again:"
                 continue
 
-            self.send_json({"type": "login", "name": name})
-            res = self.recv_one_json()
+            try:
+                if not self.send_json({"type": "login", "name": name}):
+                    raise OSError("Send failed")
+                res = self.recv_one_json()
+            except Exception:
+                messagebox.showerror("Disconnected", "Server closed the connection.")
+                return False
+
             if not res:
                 messagebox.showerror("Disconnected", "Server closed the connection.")
                 return False
@@ -95,6 +107,40 @@ class UnoClientUI:
                 return True
             elif status == "TAKEN":
                 prompt = f"'{name}' is already taken. Choose another:"
+            elif status == "AUTH_REQUIRED":
+                pw_prompt = f"'{name}' is an admin username.\nEnter the admin password:"
+                while True:
+                    password = simpledialog.askstring(
+                        "Admin Login", pw_prompt, show="*", parent=self.root
+                    )
+                    if password is None:
+                        prompt = "Enter your display name (no spaces):"
+                        break
+
+                    try:
+                        if not self.send_json({"type": "login", "name": name, "password": password}):
+                            raise OSError("Send failed")
+                        auth_res = self.recv_one_json()
+                    except Exception:
+                        messagebox.showerror("Disconnected", "Server closed the connection.")
+                        return False
+
+                    if not auth_res:
+                        messagebox.showerror("Disconnected", "Server closed the connection.")
+                        return False
+
+                    auth_status = auth_res.get("status")
+                    if auth_status == "OK":
+                        self.username = name
+                        return True
+                    elif auth_status == "AUTH_FAILED":
+                        pw_prompt = "Incorrect admin password. Try again:"
+                    elif auth_status == "TAKEN":
+                        prompt = f"'{name}' was just taken. Choose another:"
+                        break
+                    else:
+                        prompt = "Authentication failed. Choose another name:"
+                        break
             else:
                 prompt = "Invalid name. Try again:"
 
