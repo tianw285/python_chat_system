@@ -7,6 +7,14 @@ import requests
 from bs4 import BeautifulSoup
 
 url = "https://www.google.com/search?q=meaning+of+life"
+search = input('Enter search here: ')
+if search != '':
+    words = search.split(' ')
+    url_query = words[0]
+    for i in range(1, len(words)-1):
+        url_query += '+' + words[i]
+    url = "https://www.google.com/search?q="+url_query
+
 response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
 response.raise_for_status()  # Raises an error if the request failed (404, 500, etc.)
 
