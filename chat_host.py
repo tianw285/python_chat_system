@@ -273,7 +273,7 @@ def handle_client(conn, addr):
                                 break
 
                 if unbanned_ip:
-                    send_private(conn, f"[Server] Unbanned {unbanned_name} ({unbanned_ip}).")
+                    broadcast(f"[Server] {unbanned_name} was unbanned by {username}.")
                     print(f"[UNBANNED] {unbanned_name} ({unbanned_ip}) was unbanned by {username}.")
                 else:
                     send_private(conn, f"[Server] No ban found for '{target}'.")

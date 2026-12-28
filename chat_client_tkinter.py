@@ -7,8 +7,10 @@ from tkinter import scrolledtext, simpledialog, messagebox
 SERVER_IP = "192.168.1.50"  # Replace with Host computer's local IP
 PORT = 5555
 
-# Thonny / Tk 8.5-8.6 safe emoji system (zero external packages or image files)
-EMOJI_PATTERN = re.compile(r":([a-zA-Z0-9_+-]+):")
+# Thonny / Tk 8.5-8.6 safe emoji & @mention system (zero external packages or image files)
+TOKEN_PATTERN = re.compile(
+    r":([a-zA-Z0-9_+-]+):|(?<!\w)@([^\s.,!?;:()\[\]{}\"'<>]+)"
+)
 
 EMOJI_PALETTE = {
     "Y": "#FFD43B",  # yellow
@@ -453,31 +455,74 @@ def sanitize_for_tk(text):
     return "".join(ch if ord(ch) <= 0xFFFF else "?" for ch in text)
 
 
-def insert_with_emojis(text_widget, message, emoji_images):
-    """Inserts a message into a tk.Text widget, rendering :emoji: shortcodes inline."""
+def get_notification_tag(message):
+    """Returns a Tkinter text tag name for chat notifications, or None for normal chat."""
+    if message.startswith("[Server] ") or message.startswith("[System] "):
+        lower = message.lower()
+        if " joined " in lower:
+            return "notif_join"
+        if " left " in lower or lower.endswith(" left."):
+            return "notif_leave"
+        if " was unbanned " in lower or "unbanned " in lower:
+            return "notif_unban"
+        if (
+            " was banned " in lower
+            or " were banned " in lower
+            or " was kicked " in lower
+            or " were kicked " in lower
+        ):
+            return "notif_ban"
+        return "notif_server"
+    if message.startswith("[PM "):
+        return "notif_pm"
+    return None
+
+
+def insert_with_emojis(text_widget, message, emoji_images, tag=None, current_user=None):
+    """Inserts a message into a tk.Text widget with inline :emoji: and blue @mention highlights.
+
+    Returns True if the message pinged current_user (via @<username> or @everyone).
+    """
     for raw_emoji, shortcode in UNICODE_TO_SHORTCODE.items():
         if raw_emoji in message:
             message = message.replace(raw_emoji, shortcode)
 
+    tags = (tag,) if tag else ()
+    allow_mentions = tag is None or tag == "notif_pm"
+    me_lower = current_user.lower() if current_user else None
+    pinged = False
+
     pos = 0
-    for match in EMOJI_PATTERN.finditer(message):
+    for match in TOKEN_PATTERN.finditer(message):
         start, end = match.span()
         if start > pos:
-            text_widget.insert(tk.END, sanitize_for_tk(message[pos:start]))
+            text_widget.insert(tk.END, sanitize_for_tk(message[pos:start]), tags)
 
-        raw_code = match.group(1).lower()
-        code = EMOJI_ALIASES.get(raw_code, raw_code)
-        if code in emoji_images:
-            text_widget.image_create(tk.END, image=emoji_images[code])
-        elif code in TEXT_EMOJIS:
-            text_widget.insert(tk.END, TEXT_EMOJIS[code])
+        if match.group(1) is not None:
+            raw_code = match.group(1).lower()
+            code = EMOJI_ALIASES.get(raw_code, raw_code)
+            if code in emoji_images:
+                text_widget.image_create(tk.END, image=emoji_images[code])
+            elif code in TEXT_EMOJIS:
+                text_widget.insert(tk.END, TEXT_EMOJIS[code], tags)
+            else:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), tags)
         else:
-            text_widget.insert(tk.END, sanitize_for_tk(match.group(0)))
+            mention_target = match.group(2).lower()
+            is_ping_for_me = allow_mentions and (
+                mention_target == "everyone" or (me_lower is not None and mention_target == me_lower)
+            )
+            if is_ping_for_me:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), ("mention",))
+                pinged = True
+            else:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), tags)
         pos = end
 
     if pos < len(message):
-        text_widget.insert(tk.END, sanitize_for_tk(message[pos:]))
-    text_widget.insert(tk.END, "\n")
+        text_widget.insert(tk.END, sanitize_for_tk(message[pos:]), tags)
+    text_widget.insert(tk.END, "\n", tags)
+    return pinged
 
 
 class ChatClientUI:
@@ -635,6 +680,15 @@ class ChatClientUI:
         self.chat_area = scrolledtext.ScrolledText(
             self.root, wrap=tk.WORD, state=tk.DISABLED, font=("Arial", 10)
         )
+        self.chat_area.tag_config("notif_join", foreground="#2f855a", font=("Arial", 10, "italic"))
+        self.chat_area.tag_config("notif_leave", foreground="#666666", font=("Arial", 10, "italic"))
+        self.chat_area.tag_config("notif_ban", foreground="#c53030", font=("Arial", 10, "bold"))
+        self.chat_area.tag_config("notif_unban", foreground="#2b6cb0", font=("Arial", 10, "italic"))
+        self.chat_area.tag_config("notif_server", foreground="#555555", font=("Arial", 10, "italic"))
+        self.chat_area.tag_config("notif_pm", foreground="#6b46c1")
+        self.chat_area.tag_config(
+            "mention", foreground="#1d4ed8", background="#dbeafe", font=("Arial", 10, "bold")
+        )
         self.chat_area.pack(padx=10, pady=(10, 5), fill=tk.BOTH, expand=True)
 
         # Bottom frame for the entry box and send button
@@ -771,7 +825,10 @@ class ChatClientUI:
             return
         try:
             self.chat_area.config(state=tk.NORMAL)
-            insert_with_emojis(self.chat_area, message, self.emoji_images)
+            tag = get_notification_tag(message)
+            insert_with_emojis(
+                self.chat_area, message, self.emoji_images, tag=tag, current_user=self.username
+            )
             self.chat_area.see(tk.END)  # Auto-scroll to the newest message
             self.chat_area.config(state=tk.DISABLED)
         except tk.TclError:

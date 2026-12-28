@@ -8,8 +8,10 @@ from tkinter import scrolledtext, simpledialog, messagebox
 SERVER_IP = "192.168.1.50"  # Replace with Host computer's local IP
 PORT = 5556
 
-# Thonny / Tk 8.5-8.6 safe emoji system (zero external packages or image files)
-EMOJI_PATTERN = re.compile(r":([a-zA-Z0-9_+-]+):")
+# Thonny / Tk 8.5-8.6 safe emoji & @mention system (zero external packages or image files)
+TOKEN_PATTERN = re.compile(
+    r":([a-zA-Z0-9_+-]+):|(?<!\w)@([^\s.,!?;:()\[\]{}\"'<>]+)"
+)
 
 EMOJI_PALETTE = {
     "Y": "#FFD43B",
@@ -449,30 +451,67 @@ def sanitize_for_tk(text):
     return "".join(ch if ord(ch) <= 0xFFFF else "?" for ch in text)
 
 
-def insert_with_emojis(text_widget, message, emoji_images):
+def get_notification_tag(message):
+    if message.startswith("[Server] ") or message.startswith("[System] "):
+        lower = message.lower()
+        if " joined " in lower:
+            return "notif_join"
+        if " left " in lower or lower.endswith(" left."):
+            return "notif_leave"
+        if " was unbanned " in lower or "unbanned " in lower:
+            return "notif_unban"
+        if (
+            " was banned " in lower
+            or " were banned " in lower
+            or " was kicked " in lower
+            or " were kicked " in lower
+        ):
+            return "notif_ban"
+        return "notif_server"
+    return None
+
+
+def insert_with_emojis(text_widget, message, emoji_images, tag=None, current_user=None):
     for raw_emoji, shortcode in UNICODE_TO_SHORTCODE.items():
         if raw_emoji in message:
             message = message.replace(raw_emoji, shortcode)
 
+    tags = (tag,) if tag else ()
+    allow_mentions = tag is None
+    me_lower = current_user.lower() if current_user else None
+    pinged = False
+
     pos = 0
-    for match in EMOJI_PATTERN.finditer(message):
+    for match in TOKEN_PATTERN.finditer(message):
         start, end = match.span()
         if start > pos:
-            text_widget.insert(tk.END, sanitize_for_tk(message[pos:start]))
+            text_widget.insert(tk.END, sanitize_for_tk(message[pos:start]), tags)
 
-        raw_code = match.group(1).lower()
-        code = EMOJI_ALIASES.get(raw_code, raw_code)
-        if code in emoji_images:
-            text_widget.image_create(tk.END, image=emoji_images[code])
-        elif code in TEXT_EMOJIS:
-            text_widget.insert(tk.END, TEXT_EMOJIS[code])
+        if match.group(1) is not None:
+            raw_code = match.group(1).lower()
+            code = EMOJI_ALIASES.get(raw_code, raw_code)
+            if code in emoji_images:
+                text_widget.image_create(tk.END, image=emoji_images[code])
+            elif code in TEXT_EMOJIS:
+                text_widget.insert(tk.END, TEXT_EMOJIS[code], tags)
+            else:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), tags)
         else:
-            text_widget.insert(tk.END, sanitize_for_tk(match.group(0)))
+            mention_target = match.group(2).lower()
+            is_ping_for_me = allow_mentions and (
+                mention_target == "everyone" or (me_lower is not None and mention_target == me_lower)
+            )
+            if is_ping_for_me:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), ("mention",))
+                pinged = True
+            else:
+                text_widget.insert(tk.END, sanitize_for_tk(match.group(0)), tags)
         pos = end
 
     if pos < len(message):
-        text_widget.insert(tk.END, sanitize_for_tk(message[pos:]))
-    text_widget.insert(tk.END, "\n")
+        text_widget.insert(tk.END, sanitize_for_tk(message[pos:]), tags)
+    text_widget.insert(tk.END, "\n", tags)
+    return pinged
 
 CARD_BG = {
     "Red": "#d93838",
@@ -576,6 +615,9 @@ class UnoClientUI:
                 return True
             elif status == "TAKEN":
                 prompt = f"'{name}' is already taken. Choose another:"
+            elif status == "BANNED":
+                messagebox.showerror("Banned", "Your IP address is banned from this server.")
+                return False
             elif status == "AUTH_REQUIRED":
                 pw_prompt = f"'{name}' is an admin username.\nEnter the admin password:"
                 while True:
@@ -607,6 +649,9 @@ class UnoClientUI:
                     elif auth_status == "TAKEN":
                         prompt = f"'{name}' was just taken. Choose another:"
                         break
+                    elif auth_status == "BANNED":
+                        messagebox.showerror("Banned", "Your IP address is banned from this server.")
+                        return False
                     else:
                         prompt = "Authentication failed. Choose another name:"
                         break
@@ -679,6 +724,14 @@ class UnoClientUI:
         self.chat_area = scrolledtext.ScrolledText(
             chat_frame, wrap=tk.WORD, state=tk.DISABLED, font=("Arial", 9)
         )
+        self.chat_area.tag_config("notif_join", foreground="#2f855a", font=("Arial", 9, "italic"))
+        self.chat_area.tag_config("notif_leave", foreground="#666666", font=("Arial", 9, "italic"))
+        self.chat_area.tag_config("notif_ban", foreground="#c53030", font=("Arial", 9, "bold"))
+        self.chat_area.tag_config("notif_unban", foreground="#2b6cb0", font=("Arial", 9, "italic"))
+        self.chat_area.tag_config("notif_server", foreground="#555555", font=("Arial", 9, "italic"))
+        self.chat_area.tag_config(
+            "mention", foreground="#1d4ed8", background="#dbeafe", font=("Arial", 9, "bold")
+        )
         self.chat_area.pack(fill=tk.BOTH, expand=True, pady=(5, 5))
 
         input_row = tk.Frame(chat_frame)
@@ -747,7 +800,10 @@ class UnoClientUI:
     def append_chat(self, text):
         try:
             self.chat_area.config(state=tk.NORMAL)
-            insert_with_emojis(self.chat_area, text, self.emoji_images)
+            tag = get_notification_tag(text)
+            insert_with_emojis(
+                self.chat_area, text, self.emoji_images, tag=tag, current_user=self.username
+            )
             self.chat_area.see(tk.END)
             self.chat_area.config(state=tk.DISABLED)
         except tk.TclError:

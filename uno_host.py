@@ -13,6 +13,8 @@ ADMIN_PASSWORD = "adminpassword"
 COLORS = ["Red", "Blue", "Green", "Yellow"]
 
 clients = {}  # conn -> username
+client_ips = {}  # conn -> ip_address
+banned_ips = {}  # ip_address -> last_known_username
 lock = threading.Lock()
 
 # Game state
@@ -215,8 +217,24 @@ def handle_draw_card(conn, username):
     broadcast_state()
 
 
-def handle_client(conn, addr):
+def remove_player_from_game(removed):
+    """Removes a player from an active UNO match (caller must hold lock)."""
     global game_active, turn_index
+    if game_active and removed in turn_order:
+        idx = turn_order.index(removed)
+        turn_order.remove(removed)
+        hands.pop(removed, None)
+        if len(turn_order) < 2:
+            game_active = False
+            broadcast_chat("[UNO] Not enough players left. Game ended.")
+        else:
+            if idx < turn_index:
+                turn_index -= 1
+            turn_index %= len(turn_order)
+
+
+def handle_client(conn, addr):
+    client_ip = addr[0]
     print(f"[NEW CONNECTION] {addr}")
     username = None
     buffer = ""
@@ -242,10 +260,19 @@ def handle_client(conn, addr):
                 if username is None:
                     if mtype == "login":
                         req_name = msg.get("name", "").strip()
+                        with lock:
+                            if client_ip in banned_ips:
+                                send_json(conn, {"type": "login_res", "status": "BANNED"})
+                                print(f"[BLOCKED] Banned IP {client_ip} tried to connect.")
+                                return
+
                         if not req_name or " " in req_name:
                             send_json(conn, {"type": "login_res", "status": "INVALID"})
                             continue
                         with lock:
+                            if client_ip in banned_ips:
+                                send_json(conn, {"type": "login_res", "status": "BANNED"})
+                                return
                             taken = {n.lower() for n in clients.values()}
                             if req_name.lower() in taken:
                                 send_json(conn, {"type": "login_res", "status": "TAKEN"})
@@ -262,6 +289,7 @@ def handle_client(conn, addr):
                                     continue
 
                             clients[conn] = req_name
+                            client_ips[conn] = client_ip
                             username = req_name
                             send_json(conn, {"type": "login_res", "status": "OK"})
                             broadcast_chat(f"[Server] {username} joined the lobby.")
@@ -274,19 +302,95 @@ def handle_client(conn, addr):
                         text = msg.get("text", "").strip()
                         if not text:
                             continue
-                        if text.lower().startswith("/kick "):
+                        cmd = text.lower().split(" ", 1)[0]
+
+                        if cmd == "/kick":
                             if username.lower() not in ADMINS:
                                 send_json(conn, {"type": "chat", "text": "[Server] No permission to /kick."})
                             else:
-                                target = text[6:].strip().lower()
-                                target_conn = next((c for c, n in clients.items() if n.lower() == target), None)
-                                if target_conn:
-                                    t_name = clients[target_conn]
-                                    send_json(target_conn, {"type": "chat", "text": f"[Server] You were kicked by {username}."})
-                                    target_conn.close()
-                                    broadcast_chat(f"[Server] {t_name} was kicked by {username}.")
+                                target = text[5:].strip().lower()
+                                if not target:
+                                    send_json(conn, {"type": "chat", "text": "[Server] Usage: /kick username"})
                                 else:
-                                    send_json(conn, {"type": "chat", "text": f"[Server] User '{target}' not found."})
+                                    target_conn = next((c for c, n in clients.items() if n.lower() == target), None)
+                                    if not target_conn:
+                                        send_json(conn, {"type": "chat", "text": f"[Server] User '{target}' not found."})
+                                    elif target_conn == conn:
+                                        send_json(conn, {"type": "chat", "text": "[Server] You cannot kick yourself."})
+                                    else:
+                                        t_name = clients.pop(target_conn)
+                                        client_ips.pop(target_conn, None)
+                                        send_json(target_conn, {"type": "chat", "text": f"[Server] You were kicked by {username}."})
+                                        try:
+                                            target_conn.close()
+                                        except Exception:
+                                            pass
+                                        broadcast_chat(f"[Server] {t_name} was kicked by {username}.")
+                                        remove_player_from_game(t_name)
+                                        broadcast_state()
+
+                        elif cmd == "/ban":
+                            if username.lower() not in ADMINS:
+                                send_json(conn, {"type": "chat", "text": "[Server] No permission to /ban."})
+                            else:
+                                target = text[4:].strip().lower()
+                                if not target:
+                                    send_json(conn, {"type": "chat", "text": "[Server] Usage: /ban username"})
+                                else:
+                                    target_conn = next((c for c, n in clients.items() if n.lower() == target), None)
+                                    if not target_conn:
+                                        send_json(conn, {"type": "chat", "text": f"[Server] User '{target}' not found."})
+                                    elif target_conn == conn:
+                                        send_json(conn, {"type": "chat", "text": "[Server] You cannot ban yourself."})
+                                    else:
+                                        t_name = clients.pop(target_conn)
+                                        t_ip = client_ips.pop(target_conn, None)
+                                        if t_ip:
+                                            banned_ips[t_ip] = t_name
+                                        send_json(target_conn, {"type": "chat", "text": f"[Server] You were banned by {username}."})
+                                        try:
+                                            target_conn.close()
+                                        except Exception:
+                                            pass
+                                        broadcast_chat(f"[Server] {t_name} was banned by {username}.")
+                                        print(f"[BANNED] {t_name} ({t_ip}) was banned by {username}.")
+                                        remove_player_from_game(t_name)
+                                        broadcast_state()
+
+                        elif cmd == "/unban":
+                            if username.lower() not in ADMINS:
+                                send_json(conn, {"type": "chat", "text": "[Server] No permission to /unban."})
+                            else:
+                                target = text[6:].strip()
+                                if not target:
+                                    send_json(conn, {"type": "chat", "text": "[Server] Usage: /unban username_or_ip"})
+                                else:
+                                    unbanned_ip = None
+                                    unbanned_name = None
+                                    if target in banned_ips:
+                                        unbanned_ip = target
+                                        unbanned_name = banned_ips.pop(target)
+                                    else:
+                                        for ip, name in list(banned_ips.items()):
+                                            if name.lower() == target.lower():
+                                                unbanned_ip = ip
+                                                unbanned_name = banned_ips.pop(ip)
+                                                break
+                                    if unbanned_ip:
+                                        broadcast_chat(f"[Server] {unbanned_name} was unbanned by {username}.")
+                                        print(f"[UNBANNED] {unbanned_name} ({unbanned_ip}) was unbanned by {username}.")
+                                    else:
+                                        send_json(conn, {"type": "chat", "text": f"[Server] No ban found for '{target}'."})
+
+                        elif cmd == "/banlist":
+                            if username.lower() not in ADMINS:
+                                send_json(conn, {"type": "chat", "text": "[Server] No permission to /banlist."})
+                            elif not banned_ips:
+                                send_json(conn, {"type": "chat", "text": "[Server] No users are currently banned."})
+                            else:
+                                entries = [f"{name} ({ip})" for ip, name in banned_ips.items()]
+                                send_json(conn, {"type": "chat", "text": "[Server] Banned users: " + ", ".join(entries)})
+
                         else:
                             broadcast_chat(f"{username}: {text}")
 
@@ -305,19 +409,10 @@ def handle_client(conn, addr):
     finally:
         with lock:
             removed = clients.pop(conn, None)
+            client_ips.pop(conn, None)
             if removed:
-                broadcast_chat(f"[Server] {removed} left.")
-                if game_active and removed in turn_order:
-                    idx = turn_order.index(removed)
-                    turn_order.remove(removed)
-                    hands.pop(removed, None)
-                    if len(turn_order) < 2:
-                        game_active = False
-                        broadcast_chat("[UNO] Not enough players left. Game ended.")
-                    else:
-                        if idx < turn_index:
-                            turn_index -= 1
-                        turn_index %= len(turn_order)
+                broadcast_chat(f"[Server] {removed} left the lobby.")
+                remove_player_from_game(removed)
                 broadcast_state()
         try:
             conn.close()
